@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binary Search Indikator Diabetes</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f7f8;--card:#fff;--ink:#12313a;--line:#c5d6da;--accent:#0b7285}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1e23;--card:#172b32;--ink:#e3f0f2;--line:#35525b;--accent:#4fc3d9}}
+body{font:15px/1.5 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:880px;margin:auto;padding:20px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin:12px 0;overflow-x:auto}
+label{display:inline-block;margin:0 14px 8px 0}
+input,select,button{font:inherit;padding:5px 8px}
+input[type=number]{width:100px}
+button{background:var(--accent);color:var(--card);border:0;border-radius:5px;cursor:pointer}
+table{border-collapse:collapse;width:100%;white-space:nowrap}
+th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left}
+</style>
+</head>
+<body>
+<h1>Binary Search pada indikator diabetes</h1>
+<section>
+  <label>File CSV <input type="file" id="file" accept=".csv"></label>
+  <button id="sample">Pakai data contoh (sintetis)</button>
+  <div id="info">Belum ada data.</div>
+</section>
+<section>
+  <label>Indikator <select id="col"></select></label>
+  <label>Mode <select id="mode"><option value="exact">Nilai tertentu</option><option value="range">Rentang nilai</option></select></label>
+  <label><span id="minLabel">Nilai</span> <input type="number" step="any" id="min"></label>
+  <label id="maxBox" hidden>Maksimum <input type="number" step="any" id="max"></label>
+  <button id="run">Cari</button>
+</section>
+<section id="out">Hasil pencarian tampil di sini.</section>
+<script src="binary-search.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let header = [], rows = [], sorted = [], values = [];
+
+function load(text) {
+  const lines = text.trim().split(/\r?\n/).map(l => l.split(",").map(c => c.trim().replace(/^"|"$/g, "")));
+  header = lines.shift() || [];
+  rows = lines;
+  // kolom numerik: semua sel terisi (dari 200 baris pertama) berupa angka
+  const numeric = header.map((h, i) => i).filter(i => {
+    const s = rows.slice(0, 200).map(r => r[i]).filter(Boolean);
+    return s.length && s.every(v => Number.isFinite(+v));
+  });
+  $("col").replaceChildren(...numeric.map(i => new Option(header[i], i)));
+  const pref = numeric.find(i => /^age$/i.test(header[i]));
+  if (pref !== undefined) $("col").value = pref;
+  prepare();
+}
+
+function prepare() {
+  const c = +$("col").value;
+  if (!$("col").value) { sorted = []; values = []; $("info").textContent = "Tidak ada kolom numerik."; return; }
+  sorted = rows.filter(r => r[c] && Number.isFinite(+r[c])).sort((x, y) => x[c] - y[c]);
+  values = sorted.map(r => +r[c]);
+  $("info").textContent = `${values.length} baris valid (${rows.length - values.length} dilewati), terurut menurut ${header[c]}: ${values[0]} sampai ${values.at(-1)}.`;
+  $("out").textContent = "Hasil pencarian tampil di sini.";
+}
+
+// rata-rata waktu satu pencarian (mikrodetik), diulang agar terukur oleh timer browser
+function time(fn) {
+  const R = 100000; let sink;
+  for (let i = 0; i < 10000; i++) sink = fn(); // pemanasan
+  const t = performance.now();
+  for (let i = 0; i < R; i++) sink = fn();
+  return (performance.now() - t) * 1000 / R;
+}
+
+function cell(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
+function table(head, body) {
+  const t = document.createElement("table");
+  [head, ...body].forEach((r, i) => {
+    const tr = t.insertRow();
+    r.forEach(v => tr.append(cell(i ? "td" : "th", v)));
+  });
+  return t;
+}
+
+function run() {
+  const exact = $("mode").value === "exact";
+  const min = $("min").valueAsNumber, max = exact ? min : $("max").valueAsNumber;
+  if (!values.length) return $("out").textContent = "Muat data terlebih dahulu.";
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max)
+    return $("out").textContent = "Isi angka yang valid; minimum tidak boleh lebih besar dari maksimum.";
+
+  const versions = [["Iteratif", rangeIterative, searchIterative], ["Rekursif", rangeRecursive, searchRecursive]];
+  const res = versions.map(([name, range, search]) => {
+    const s = { steps: 0 };
+    const r = range(values, min, max, s);
+    const c = { steps: 0 };
+    const idx = exact ? search(values, min, c) : null;
+    return { name, ...r, idx, steps: s.steps, csteps: c.steps,
+      us: time(() => range(values, min, max)),
+      cus: exact ? time(() => search(values, min)) : null };
+  });
+  const [a, b] = res;
+  const same = a.start === b.start && a.end === b.end && a.idx === b.idx;
+
+  const head = ["Versi", "Jumlah data", "Posisi (urutan ke-)", "Langkah", "Waktu (µs)"];
+  if (exact) head.push("Klasik: indeks", "Klasik: langkah", "Klasik: waktu (µs)");
+  const body = res.map(r => {
+    const row = [r.name, r.count, r.count ? `${r.start + 1}–${r.end}` : "tidak ada", r.steps, r.us.toFixed(3)];
+    if (exact) row.push(r.idx, r.csteps, r.cus.toFixed(3));
+    return row;
+  });
+  const shown = sorted.slice(a.start, Math.min(a.end, a.start + 50));
+  $("out").replaceChildren(
+    cell("strong", same ? "Output iteratif dan rekursif identik." : "Output kedua versi BERBEDA."),
+    table(head, body),
+    cell("p", a.count ? `Menampilkan ${shown.length} dari ${a.count} data yang cocok.` : "Tidak ada data yang cocok."),
+    ...(a.count ? [table(header, shown)] : []));
+}
+
+$("file").onchange = async e => { const f = e.target.files[0]; if (f) load(await f.text()); };
+$("sample").onclick = () => load("age,bmi,glucose_fasting\n" + Array.from({ length: 1000 }, () =>
+  [18 + Math.random() * 72 | 0, (18 + Math.random() * 20).toFixed(1), 70 + Math.random() * 100 | 0]).join("\n"));
+$("col").onchange = prepare;
+$("mode").onchange = () => {
+  const range = $("mode").value === "range";
+  $("maxBox").hidden = !range;
+  $("minLabel").textContent = range ? "Minimum" : "Nilai";
+};
+$("run").onclick = run;
+</script>
+</body>
+</html>
